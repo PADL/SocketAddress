@@ -3,6 +3,8 @@ import SystemPackage
 import XCTest
 #if os(Linux)
 import CLinuxSockAddr
+#elseif canImport(WinSDK)
+import WinSDK
 #endif
 
 final class SocketAddressTests: XCTestCase {

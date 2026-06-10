@@ -23,6 +23,8 @@ import Glibc
 import Darwin
 #elseif canImport(Android)
 import Android
+#elseif canImport(WinSDK)
+import WinSDK
 #endif
 import SystemPackage
 
@@ -243,7 +245,7 @@ extension sockaddr_in: SocketAddress, @retroactive @unchecked Sendable {
       let size = socklen_t(buffer.count)
       return try buffer.withUnsafeMutableBufferPointer { buf in
         guard let base = buf.baseAddress else { throw Errno.lastError }
-        guard inet_ntop(AF_INET, &sin.sin_addr, base, size) != nil else {
+        guard inet_ntop(AF_INET, &sin.sin_addr, base, numericCast(size)) != nil else {
           throw Errno.lastError
         }
         return String(cString: base)
@@ -337,7 +339,7 @@ extension sockaddr_in6: SocketAddress, @retroactive @unchecked Sendable {
       let size = socklen_t(buffer.count)
       return try buffer.withUnsafeMutableBufferPointer { buf in
         guard let base = buf.baseAddress else { throw Errno.lastError }
-        guard inet_ntop(AF_INET6, &sin6.sin6_addr, base, size) != nil else {
+        guard inet_ntop(AF_INET6, &sin6.sin6_addr, base, numericCast(size)) != nil else {
           throw Errno.lastError
         }
         return String(cString: base)
