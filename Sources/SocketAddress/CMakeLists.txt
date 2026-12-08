@@ -10,7 +10,8 @@ See https://github.com/PADL/SocketAddress/blob/main/LICENSE.md for license infor
 add_library(SocketAddress
   IPAddressClassification.swift
   SocketAddress.swift
-  Utils.swift)
+  Utils.swift
+  WinSDKCompat.swift)
 target_link_libraries(SocketAddress
   PUBLIC
     SwiftSystem::SystemPackage

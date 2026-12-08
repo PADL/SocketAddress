@@ -111,8 +111,8 @@ final class IPAddressClassificationTests: XCTestCase {
       (inet6("[2001:db8::5]:8080"), inet6("2001:DB8:0:0:0:0:0:5")),
     ]
     for (one, other) in spellings {
-      let lhs = try AnySocketAddress(addressOf: one)
-      let rhs = try AnySocketAddress(addressOf: other)
+      let lhs = try AnySocketAddress(ipAddressFor: one)
+      let rhs = try AnySocketAddress(ipAddressFor: other)
       XCTAssertEqual(lhs, rhs)
       XCTAssertEqual(Set([lhs, rhs]).count, 1)
       XCTAssertEqual(try lhs.port, 0)
@@ -122,21 +122,21 @@ final class IPAddressClassificationTests: XCTestCase {
     scoped.sin6_scope_id = 2
     scoped.sin6_flowinfo = 0x1234
     XCTAssertEqual(
-      try AnySocketAddress(addressOf: scoped),
-      try AnySocketAddress(addressOf: inet6("fe80::1"))
+      try AnySocketAddress(ipAddressFor: scoped),
+      try AnySocketAddress(ipAddressFor: inet6("fe80::1"))
     )
 
     XCTAssertNotEqual(
-      try AnySocketAddress(addressOf: inet("192.0.2.1")),
-      try AnySocketAddress(addressOf: inet("192.0.2.2"))
+      try AnySocketAddress(ipAddressFor: inet("192.0.2.1")),
+      try AnySocketAddress(ipAddressFor: inet("192.0.2.2"))
     )
     // an IPv4-mapped address is an IPv6 address
     XCTAssertNotEqual(
-      try AnySocketAddress(addressOf: inet("192.0.2.1")),
-      try AnySocketAddress(addressOf: inet6("::ffff:192.0.2.1"))
+      try AnySocketAddress(ipAddressFor: inet("192.0.2.1")),
+      try AnySocketAddress(ipAddressFor: inet6("::ffff:192.0.2.1"))
     )
     XCTAssertEqual(
-      try AnySocketAddress(addressOf: inet6("[2001:db8::5]:8080")).presentationAddressNoPort,
+      try AnySocketAddress(ipAddressFor: inet6("[2001:db8::5]:8080")).presentationAddressNoPort,
       "2001:db8::5"
     )
   }
@@ -146,6 +146,17 @@ final class IPAddressClassificationTests: XCTestCase {
       family: sa_family_t(AF_LOCAL),
       presentationAddress: "/tmp/test.sock"
     )
-    XCTAssertThrowsError(try AnySocketAddress(addressOf: local))
+    XCTAssertThrowsError(try AnySocketAddress(ipAddressFor: local))
+  }
+
+  func testStorageForwardsIPv4Mapping() throws {
+    let mapped = try inet6("::ffff:192.0.2.1").asStorage()
+    XCTAssertTrue(mapped.isIPv4Mapped)
+    XCTAssertEqual(mapped.ipv4Mapped?.isLoopback, false)
+    XCTAssertEqual(try inet6("::ffff:127.0.0.1").asStorage().ipv4Mapped?.isLoopback, true)
+    XCTAssertFalse(try inet6("2001:db8::1").asStorage().isIPv4Mapped)
+    XCTAssertNil(try inet6("2001:db8::1").asStorage().ipv4Mapped)
+    XCTAssertFalse(try inet("192.0.2.1").asStorage().isIPv4Mapped)
+    XCTAssertNil(try inet("192.0.2.1").asStorage().ipv4Mapped)
   }
 }
