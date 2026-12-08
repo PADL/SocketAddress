@@ -195,7 +195,7 @@ public extension sockaddr_storage {
   }
 
   /// This storage read as `type`; the caller has checked `ss_family`.
-  private func load<T>(as type: T.Type) -> T {
+  fileprivate func load<T>(as type: T.Type) -> T {
     withUnsafeBytes(of: self) { $0.loadUnaligned(as: type) }
   }
 }
@@ -203,15 +203,17 @@ public extension sockaddr_storage {
 public extension AnySocketAddress {
   /// The IP address of `address`, an IPv4 or IPv6 socket address, without its port, IPv6 flow
   /// information or scope: every spelling and port of one address gives an equal value, with
-  /// the same hash. Throws `addressFamilyNotSupported` for any other family.
-  init(addressOf address: any SocketAddress) throws {
+  /// the same hash. An IPv4-mapped IPv6 address is an IPv6 address, so it does not equal its
+  /// IPv4 form; compare `ipv4Mapped` for that. Throws `addressFamilyNotSupported` for any
+  /// other family.
+  init(ipAddressFor address: any SocketAddress) throws {
     // a fresh structure, so that no port, flow information, scope or padding is carried over
     let storage = address.asStorage()
     switch Int32(storage.ss_family) {
     case AF_INET:
       var sin = sockaddr_in()
       sin.sin_family = sa_family_t(AF_INET)
-      sin.sin_addr = withUnsafeBytes(of: storage) { $0.loadUnaligned(as: sockaddr_in.self) }.sin_addr
+      sin.sin_addr = storage.load(as: sockaddr_in.self).sin_addr
       #if canImport(Darwin)
       sin.sin_len = UInt8(sin.size)
       #endif
@@ -219,7 +221,7 @@ public extension AnySocketAddress {
     case AF_INET6:
       var sin6 = sockaddr_in6()
       sin6.sin6_family = sa_family_t(AF_INET6)
-      sin6.sin6_addr = withUnsafeBytes(of: storage) { $0.loadUnaligned(as: sockaddr_in6.self) }.sin6_addr
+      sin6.sin6_addr = storage.load(as: sockaddr_in6.self).sin6_addr
       #if canImport(Darwin)
       sin6.sin6_len = UInt8(sin6.size)
       #endif

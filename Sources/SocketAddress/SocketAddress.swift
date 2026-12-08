@@ -117,6 +117,10 @@ public protocol SocketAddress: Sendable {
 
   var port: UInt16 { get throws }
   var size: socklen_t { get }
+
+  /// The address in a `sockaddr_storage`, the rest of which is zero; what `AnySocketAddress`
+  /// compares and hashes.
+  func asStorage() -> sockaddr_storage
 }
 
 public extension SocketAddress {
@@ -126,7 +130,7 @@ public extension SocketAddress {
 }
 
 public extension SocketAddress {
-  /// Copies the `size` bytes that `withSockAddr` reports into a `sockaddr_storage`.
+  /// Copies the bytes that `withSockAddr` reports into a `sockaddr_storage`.
   func asStorage() -> sockaddr_storage {
     var ss = sockaddr_storage()
     withSockAddr { sa, size in
@@ -136,15 +140,11 @@ public extension SocketAddress {
   }
 }
 
-extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
-  public static var family: sa_family_t {
-    sa_family_t(AF_UNSPEC)
-  }
-
-  public init(family: sa_family_t, presentationAddress: String) throws {
-    throw Errno.invalidArgument
-  }
-
+/// A `sockaddr` value is not a `SocketAddress`: it holds 16 bytes, too few for an AF_INET6,
+/// AF_PACKET or most AF_UNIX addresses, so as one it would copy nothing and every such value
+/// would be equal. Copy the address with `sockaddr_storage(_:length:)` instead. These members
+/// remain, deprecated, for code that called them on a value.
+extension sockaddr: @retroactive @unchecked Sendable {
   /// The length of the address this value holds in full, or nil if its family is unknown or
   /// its address may extend past the value (AF_INET6, AF_PACKET, a long AF_UNIX path).
   private var _lengthInValue: Int? {
@@ -163,7 +163,8 @@ extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
   }
 
   /// An AF_UNIX path fits if its NUL lies within the value; an unnamed address is the family
-  /// alone; an abstract name fits if the value ends in NUL padding.
+  /// alone. An abstract name never does: it may hold NULs, so its length, which only the
+  /// caller knows, cannot be read from the value.
   private var _localLengthInValue: Int? {
     let pathOffset = MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!
     return withUnsafeBytes(of: self) { bytes in
@@ -171,10 +172,7 @@ extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
       if let first = path.first, first != 0 {
         return path.firstIndex(of: 0).map { $0 + 1 }
       }
-      if path.allSatisfy({ $0 == 0 }) {
-        return pathOffset
-      }
-      return path.last == 0 ? bytes.count : nil
+      return path.allSatisfy { $0 == 0 } ? pathOffset : nil
     }
   }
 
@@ -498,6 +496,19 @@ extension sockaddr_un: SocketAddress, @retroactive @unchecked Sendable {
     #else
     socklen_t(MemoryLayout<Self>.size)
     #endif
+  }
+
+  /// On BSD, the `sun_len` bytes alone, so that bytes past the path's NUL do not reach `==` or
+  /// `hash` through `AnySocketAddress`; elsewhere the whole structure.
+  public func asStorage() -> sockaddr_storage {
+    var ss = sockaddr_storage()
+    withSockAddr { sa, size in
+      #if os(FreeBSD) || canImport(Darwin)
+      let size = sun_len == 0 ? size : min(size, socklen_t(sun_len))
+      #endif
+      _ = memcpy(&ss, sa, Int(size))
+    }
+    return ss
   }
 
   public var presentationAddress: String {
@@ -931,6 +942,8 @@ public extension sockaddr_storage {
   /// within the family's bounds. Without `length`, it copies `sa_len` bytes on BSD and the
   /// family's full structure elsewhere, so the pointer must address that many bytes. Throws
   /// `Errno.addressFamilyNotSupported` for an unknown family, `Errno.outOfRange` for a bad length.
+  /// A walk of getifaddrs() must pass `length: nil`: BSD trims a netmask's `sa_len`, below 8 for
+  /// a /24, which as a `length` is out of range.
   init(_ pointer: UnsafePointer<sockaddr>, length: socklen_t? = nil) throws {
     let raw = UnsafeRawPointer(pointer)
     let familyOffset = MemoryLayout<sockaddr>.offset(of: \.sa_family)!
@@ -1054,6 +1067,10 @@ extension AnySocketAddress: SocketAddress {
 
   public var size: socklen_t {
     _sa.size
+  }
+
+  public func asStorage() -> sockaddr_storage {
+    _sa.asStorage()
   }
 }
 

@@ -982,19 +982,18 @@ final class SocketAddressTests: XCTestCase {
     }
   }
 
-  func testSockAddrValueHoldingIPv6CopiesNothingThroughAnySocketAddress() throws {
-    let sin6 = try sockaddr_in6(
-      family: sa_family_t(AF_INET6),
-      presentationAddress: "[2001:db8:ffff:ffff:ffff:ffff:ffff:ffff]:9000"
-    )
-    let genericSockAddr: sockaddr = sin6.withSockAddr { sa, _ in sa.pointee }
-    let any = AnySocketAddress(genericSockAddr)
-
-    XCTAssertEqual(any.size, 0)
-    XCTAssertEqual(any.family, sa_family_t(AF_INET6))
-    let storageBytes = withUnsafeBytes(of: any.asStorage()) { Array($0) }
-    XCTAssertTrue(storageBytes.allSatisfy { $0 == 0 })
-    XCTAssertThrowsError(try any.presentationAddressNoPort)
+  /// A `sockaddr` value is not a `SocketAddress`, so two addresses it cannot hold no longer
+  /// become one empty `AnySocketAddress`; copied from their pointers they stay distinct.
+  func testIPv6AddressesCopiedFromPointersStayDistinctInAnySocketAddress() throws {
+    let addresses = try ["[2001:db8::1]:9000", "[2001:db8::2]:9000"].map {
+      let sin6 = try sockaddr_in6(family: sa_family_t(AF_INET6), presentationAddress: $0)
+      return try sin6.withSockAddr { sa, size in
+        try AnySocketAddress(sockaddr_storage(sa, length: size))
+      }
+    }
+    XCTAssertNotEqual(addresses[0], addresses[1])
+    XCTAssertEqual(Set(addresses).count, 2)
+    XCTAssertEqual(try addresses[0].presentationAddress, "[2001:db8::1]:9000")
   }
 
   func testSockAddrValueHoldingShortUnixPathPresents() throws {
@@ -1018,7 +1017,9 @@ final class SocketAddressTests: XCTestCase {
   }
 
   #if os(Linux)
-  func testSockAddrValueHoldingShortAbstractNamePresentsLikeSockaddrUn() throws {
+  /// An abstract name may hold NULs, so a `sockaddr` value cannot say how long a short one is:
+  /// it reports no length and refuses to copy it, rather than claim 16 bytes.
+  func testSockAddrValueHoldingShortAbstractNameIsRefused() throws {
     var sun = sockaddr_un()
     sun.sun_family = sa_family_t(AF_LOCAL)
     withUnsafeMutableBytes(of: &sun.sun_path) { path in
@@ -1027,13 +1028,11 @@ final class SocketAddressTests: XCTestCase {
     }
     let genericSockAddr: sockaddr = sun.withSockAddr { sa, _ in sa.pointee }
 
-    XCTAssertEqual(genericSockAddr.size, socklen_t(MemoryLayout<sockaddr>.size))
-    XCTAssertEqual(try genericSockAddr.presentationAddress, try sun.presentationAddress)
-    let storage = try genericSockAddr.asStorage()
-    let storagePath = withUnsafeBytes(of: storage) {
-      Array($0[..<MemoryLayout<sockaddr_un>.size])
+    XCTAssertEqual(genericSockAddr.size, 0)
+    XCTAssertThrowsError(try genericSockAddr.presentationAddress) { error in
+      XCTAssertEqual(error as? Errno, Errno.addressFamilyNotSupported)
     }
-    XCTAssertEqual(storagePath, withUnsafeBytes(of: sun) { Array($0) })
+    XCTAssertThrowsError(try genericSockAddr.asStorage())
   }
 
   func testSockaddrStorageFromKernelPacketLength() throws {
@@ -1108,4 +1107,32 @@ final class SocketAddressTests: XCTestCase {
     let sinBytes = withUnsafeBytes(of: sin) { Array($0) }
     XCTAssertEqual(Array(storageBytes[..<sinBytes.count]), sinBytes)
   }
+
+  #if canImport(Darwin) || os(FreeBSD)
+  /// On BSD a path's address is its `sun_len` bytes: what lies past the NUL is not compared.
+  func testUnixAddressesCompareByTheirLengthOnBSD() throws {
+    let sun = try sockaddr_un(family: sa_family_t(AF_LOCAL), presentationAddress: "/tmp/a")
+    var dirty = sun
+    withUnsafeMutableBytes(of: &dirty.sun_path) { path in
+      path[path.count - 1] = 0x55
+    }
+    XCTAssertEqual(AnySocketAddress(sun), AnySocketAddress(dirty))
+    XCTAssertEqual(Set([AnySocketAddress(sun), AnySocketAddress(dirty)]).count, 1)
+  }
+
+  /// getifaddrs() trims a netmask's sa_len; a walk passes no length, as a /24's 7 is too short.
+  func testATrimmedNetmaskIsCopiedWithoutALength() throws {
+    var netmask = try sockaddr_in(
+      family: sa_family_t(AF_INET),
+      presentationAddress: "255.255.255.0"
+    )
+    netmask.sin_len = 7
+    try withUnsafePointer(to: &netmask) { pointer in
+      try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+        XCTAssertThrowsError(try sockaddr_storage(sa, length: 7))
+        XCTAssertEqual(try sockaddr_storage(sa).ss_family, sa_family_t(AF_INET))
+      }
+    }
+  }
+  #endif
 }
