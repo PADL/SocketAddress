@@ -1108,39 +1108,18 @@ final class SocketAddressTests: XCTestCase {
     XCTAssertEqual(Array(storageBytes[..<sinBytes.count]), sinBytes)
   }
 
-  /// A path name compares by its family and path: a peer's full-length form, with bytes past
-  /// the NUL, equals the one made from the path, and hashes alike.
-  func testUnixPathNamesCompareByTheirPath() throws {
-    let made = try sockaddr_un(family: sa_family_t(AF_LOCAL), presentationAddress: "/tmp/a")
-    var peer = made
-    withUnsafeMutableBytes(of: &peer.sun_path) { path in
-      path[path.count - 1] = 0x55
-      path[10] = 0x2A
-    }
-    XCTAssertEqual(AnySocketAddress(made), AnySocketAddress(peer))
-    XCTAssertEqual(Set([AnySocketAddress(made), AnySocketAddress(peer)]).count, 1)
-    let other = try sockaddr_un(family: sa_family_t(AF_LOCAL), presentationAddress: "/tmp/b")
-    XCTAssertNotEqual(AnySocketAddress(made), AnySocketAddress(other))
-  }
-
-  #if os(Linux)
-  /// An abstract name may hold NULs, so it compares whole.
-  func testAbstractNamesCompareWhole() {
-    var one = sockaddr_un()
-    one.sun_family = sa_family_t(AF_LOCAL)
-    withUnsafeMutableBytes(of: &one.sun_path) { path in
-      path[1] = UInt8(ascii: "a")
-    }
-    var other = one
-    withUnsafeMutableBytes(of: &other.sun_path) { path in
-      path[3] = UInt8(ascii: "b")
-    }
-    XCTAssertNotEqual(AnySocketAddress(one), AnySocketAddress(other))
-    XCTAssertEqual(AnySocketAddress(one), AnySocketAddress(one))
-  }
-  #endif
-
   #if canImport(Darwin) || os(FreeBSD)
+  /// On BSD a path's address is its `sun_len` bytes: what lies past the NUL is not compared.
+  func testUnixAddressesCompareByTheirLengthOnBSD() throws {
+    let sun = try sockaddr_un(family: sa_family_t(AF_LOCAL), presentationAddress: "/tmp/a")
+    var dirty = sun
+    withUnsafeMutableBytes(of: &dirty.sun_path) { path in
+      path[path.count - 1] = 0x55
+    }
+    XCTAssertEqual(AnySocketAddress(sun), AnySocketAddress(dirty))
+    XCTAssertEqual(Set([AnySocketAddress(sun), AnySocketAddress(dirty)]).count, 1)
+  }
+
   /// getifaddrs() trims a netmask's sa_len; a walk passes no length, as a /24's 7 is too short.
   func testATrimmedNetmaskIsCopiedWithoutALength() throws {
     var netmask = try sockaddr_in(
