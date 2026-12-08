@@ -94,16 +94,12 @@ final class IPAddressClassificationTests: XCTestCase {
     XCTAssertTrue(try inet6("fe80::1").asStorage().isLinkLocal)
     XCTAssertTrue(try inet("0.0.0.0").asStorage().isUnspecified)
     XCTAssertTrue(try inet6("ff02::1").asStorage().isMulticast)
-    XCTAssertNotNil(try inet("192.0.2.1").asStorage().inet)
-    XCTAssertNil(try inet("192.0.2.1").asStorage().inet6)
 
     let local = try sockaddr_un(
       family: sa_family_t(AF_LOCAL),
       presentationAddress: "/tmp/test.sock"
     )
     let storage = local.asStorage()
-    XCTAssertNil(storage.inet)
-    XCTAssertNil(storage.inet6)
     XCTAssertFalse(storage.isLoopback)
     XCTAssertFalse(storage.isUnspecified)
   }

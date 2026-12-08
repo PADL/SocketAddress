@@ -158,36 +158,45 @@ public extension sockaddr_in6 {
 }
 
 public extension sockaddr_storage {
-  /// The IPv4 socket address this holds; nil for another family.
-  var inet: sockaddr_in? {
-    guard Int32(ss_family) == AF_INET else { return nil }
-    return withUnsafeBytes(of: self) { $0.loadUnaligned(as: sockaddr_in.self) }
-  }
-
-  /// The IPv6 socket address this holds; nil for another family.
-  var inet6: sockaddr_in6? {
-    guard Int32(ss_family) == AF_INET6 else { return nil }
-    return withUnsafeBytes(of: self) { $0.loadUnaligned(as: sockaddr_in6.self) }
-  }
-
   /// Whether this holds an unspecified IPv4 or IPv6 address; false for another family.
   var isUnspecified: Bool {
-    inet?.isUnspecified ?? inet6?.isUnspecified ?? false
+    switch Int32(ss_family) {
+    case AF_INET: load(as: sockaddr_in.self).isUnspecified
+    case AF_INET6: load(as: sockaddr_in6.self).isUnspecified
+    default: false
+    }
   }
 
   /// Whether this holds a loopback IPv4 or IPv6 address; false for another family.
   var isLoopback: Bool {
-    inet?.isLoopback ?? inet6?.isLoopback ?? false
+    switch Int32(ss_family) {
+    case AF_INET: load(as: sockaddr_in.self).isLoopback
+    case AF_INET6: load(as: sockaddr_in6.self).isLoopback
+    default: false
+    }
   }
 
   /// Whether this holds a link-local IPv4 or IPv6 address; false for another family.
   var isLinkLocal: Bool {
-    inet?.isLinkLocal ?? inet6?.isLinkLocal ?? false
+    switch Int32(ss_family) {
+    case AF_INET: load(as: sockaddr_in.self).isLinkLocal
+    case AF_INET6: load(as: sockaddr_in6.self).isLinkLocal
+    default: false
+    }
   }
 
   /// Whether this holds a multicast IPv4 or IPv6 address; false for another family.
   var isMulticast: Bool {
-    inet?.isMulticast ?? inet6?.isMulticast ?? false
+    switch Int32(ss_family) {
+    case AF_INET: load(as: sockaddr_in.self).isMulticast
+    case AF_INET6: load(as: sockaddr_in6.self).isMulticast
+    default: false
+    }
+  }
+
+  /// This storage read as `type`; the caller has checked `ss_family`.
+  private func load<T>(as type: T.Type) -> T {
+    withUnsafeBytes(of: self) { $0.loadUnaligned(as: type) }
   }
 }
 
@@ -198,23 +207,24 @@ public extension AnySocketAddress {
   init(addressOf address: any SocketAddress) throws {
     // a fresh structure, so that no port, flow information, scope or padding is carried over
     let storage = address.asStorage()
-    if let inet = storage.inet {
+    switch Int32(storage.ss_family) {
+    case AF_INET:
       var sin = sockaddr_in()
       sin.sin_family = sa_family_t(AF_INET)
-      sin.sin_addr = inet.sin_addr
+      sin.sin_addr = withUnsafeBytes(of: storage) { $0.loadUnaligned(as: sockaddr_in.self) }.sin_addr
       #if canImport(Darwin)
       sin.sin_len = UInt8(sin.size)
       #endif
       self.init(sin)
-    } else if let inet6 = storage.inet6 {
+    case AF_INET6:
       var sin6 = sockaddr_in6()
       sin6.sin6_family = sa_family_t(AF_INET6)
-      sin6.sin6_addr = inet6.sin6_addr
+      sin6.sin6_addr = withUnsafeBytes(of: storage) { $0.loadUnaligned(as: sockaddr_in6.self) }.sin6_addr
       #if canImport(Darwin)
       sin6.sin6_len = UInt8(sin6.size)
       #endif
       self.init(sin6)
-    } else {
+    default:
       throw Errno.addressFamilyNotSupported
     }
   }
