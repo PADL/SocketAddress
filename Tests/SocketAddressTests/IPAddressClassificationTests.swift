@@ -148,4 +148,15 @@ final class IPAddressClassificationTests: XCTestCase {
     )
     XCTAssertThrowsError(try AnySocketAddress(ipAddressFor: local))
   }
+
+  func testStorageForwardsIPv4Mapping() throws {
+    let mapped = try inet6("::ffff:192.0.2.1").asStorage()
+    XCTAssertTrue(mapped.isIPv4Mapped)
+    XCTAssertEqual(mapped.ipv4Mapped?.isLoopback, false)
+    XCTAssertEqual(try inet6("::ffff:127.0.0.1").asStorage().ipv4Mapped?.isLoopback, true)
+    XCTAssertFalse(try inet6("2001:db8::1").asStorage().isIPv4Mapped)
+    XCTAssertNil(try inet6("2001:db8::1").asStorage().ipv4Mapped)
+    XCTAssertFalse(try inet("192.0.2.1").asStorage().isIPv4Mapped)
+    XCTAssertNil(try inet("192.0.2.1").asStorage().ipv4Mapped)
+  }
 }

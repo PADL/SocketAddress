@@ -498,16 +498,27 @@ extension sockaddr_un: SocketAddress, @retroactive @unchecked Sendable {
     #endif
   }
 
-  /// On BSD, the `sun_len` bytes alone, so that bytes past the path's NUL do not reach `==` or
-  /// `hash` through `AnySocketAddress`; elsewhere the whole structure.
+  /// The family and, for a path name, the path up to its NUL with the rest zero, and on BSD
+  /// `sun_len` zero: so a peer's full-length form and one made by
+  /// `init(family:presentationAddress:)` compare and hash alike through `AnySocketAddress`.
+  /// Unnamed and abstract addresses are copied whole.
   public func asStorage() -> sockaddr_storage {
     var ss = sockaddr_storage()
     withSockAddr { sa, size in
-      #if os(FreeBSD) || canImport(Darwin)
-      let size = sun_len == 0 ? size : min(size, socklen_t(sun_len))
-      #endif
       _ = memcpy(&ss, sa, Int(size))
     }
+    let pathOffset = MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!
+    let pathEnd = pathOffset + MemoryLayout.size(ofValue: sun_path)
+    withUnsafeMutableBytes(of: &ss) { bytes in
+      let path = bytes[pathOffset..<pathEnd]
+      guard let first = path.first, first != 0, let nul = path.firstIndex(of: 0) else { return }
+      for index in nul..<bytes.count {
+        bytes[index] = 0
+      }
+    }
+    #if os(FreeBSD) || canImport(Darwin)
+    ss.ss_len = 0
+    #endif
     return ss
   }
 

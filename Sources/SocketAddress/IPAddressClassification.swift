@@ -194,6 +194,16 @@ public extension sockaddr_storage {
     }
   }
 
+  /// Whether this holds an IPv4-mapped IPv6 address; false for another family.
+  var isIPv4Mapped: Bool {
+    Int32(ss_family) == AF_INET6 && load(as: sockaddr_in6.self).isIPv4Mapped
+  }
+
+  /// The IPv4 address an IPv4-mapped IPv6 address this holds carries; nil for any other.
+  var ipv4Mapped: in_addr? {
+    Int32(ss_family) == AF_INET6 ? load(as: sockaddr_in6.self).ipv4Mapped : nil
+  }
+
   /// This storage read as `type`; the caller has checked `ss_family`.
   fileprivate func load<T>(as type: T.Type) -> T {
     withUnsafeBytes(of: self) { $0.loadUnaligned(as: type) }
