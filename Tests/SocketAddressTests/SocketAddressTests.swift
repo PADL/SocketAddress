@@ -782,7 +782,7 @@ final class SocketAddressTests: XCTestCase {
     // Note: On Linux, sockaddr and sockaddr_in happen to be the same size (16 bytes)
   }
 
-  func testSockAddrCastFromIPv6HasCorrectSize() throws {
+  func testSockAddrCastFromIPv6SizeIsBoundedByValue() throws {
     let sin6 = try sockaddr_in6(
       family: sa_family_t(AF_INET6),
       presentationAddress: "[::1]:9000"
@@ -791,13 +791,13 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_in6 to sockaddr
     let genericSockAddr: sockaddr = sin6.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withSockAddr on the generic sockaddr returns sockaddr_in6 size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_in6>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_in6>.size))
   }
 
-  func testMutableSockAddrCastFromIPv6HasCorrectSize() throws {
+  func testMutableSockAddrCastFromIPv6SizeIsBoundedByValue() throws {
     let sin6 = try sockaddr_in6(
       family: sa_family_t(AF_INET6),
       presentationAddress: "[2001:db8::1]:443"
@@ -806,13 +806,13 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_in6 to sockaddr
     var genericSockAddr: sockaddr = sin6.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withMutableSockAddr on the generic sockaddr returns sockaddr_in6 size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withMutableSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_in6>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_in6>.size))
   }
 
-  func testSockAddrCastFromUnixHasCorrectSize() throws {
+  func testSockAddrCastFromUnixSizeIsBoundedByValue() throws {
     let sun = try sockaddr_un(
       family: sa_family_t(AF_LOCAL),
       presentationAddress: "/tmp/test.sock"
@@ -821,13 +821,13 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_un to sockaddr
     let genericSockAddr: sockaddr = sun.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withSockAddr on the generic sockaddr returns sockaddr_un size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_un>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_un>.size))
   }
 
-  func testMutableSockAddrCastFromUnixHasCorrectSize() throws {
+  func testMutableSockAddrCastFromUnixSizeIsBoundedByValue() throws {
     let sun = try sockaddr_un(
       family: sa_family_t(AF_LOCAL),
       presentationAddress: "/var/run/daemon.sock"
@@ -836,14 +836,14 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_un to sockaddr
     var genericSockAddr: sockaddr = sun.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withMutableSockAddr on the generic sockaddr returns sockaddr_un size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withMutableSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_un>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_un>.size))
   }
 
   #if os(Linux)
-  func testSockAddrCastFromPacketHasCorrectSize() throws {
+  func testSockAddrCastFromPacketSizeIsBoundedByValue() throws {
     let sll = try sockaddr_ll(
       family: sa_family_t(AF_PACKET),
       presentationAddress: "aa:bb:cc:dd:ee:ff"
@@ -852,13 +852,13 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_ll to sockaddr
     let genericSockAddr: sockaddr = sll.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withSockAddr on the generic sockaddr returns sockaddr_ll size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_ll>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_ll>.size))
   }
 
-  func testMutableSockAddrCastFromPacketHasCorrectSize() throws {
+  func testMutableSockAddrCastFromPacketSizeIsBoundedByValue() throws {
     let sll = try sockaddr_ll(
       family: sa_family_t(AF_PACKET),
       presentationAddress: "11:22:33:44:55:66"
@@ -867,10 +867,10 @@ final class SocketAddressTests: XCTestCase {
     // Cast sockaddr_ll to sockaddr
     var genericSockAddr: sockaddr = sll.withSockAddr { sa, _ in sa.pointee }
 
-    // Verify that withMutableSockAddr on the generic sockaddr returns sockaddr_ll size
+    // A sockaddr value cannot hold the whole address, so it reports only its own size
     let size = genericSockAddr.withMutableSockAddr { _, size in size }
-    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr_ll>.size))
-    XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
+    XCTAssertLessThan(size, socklen_t(MemoryLayout<sockaddr_ll>.size))
   }
 
   func testSockAddrCastFromNetlinkHasCorrectSize() throws {
@@ -905,4 +905,101 @@ final class SocketAddressTests: XCTestCase {
     XCTAssertNotEqual(size, socklen_t(MemoryLayout<sockaddr>.size))
   }
   #endif
+
+  // MARK: - sockaddr values and pointers (bounded reads)
+
+  func testSockaddrStorageFromPointerKeepsFullIPv6Address() throws {
+    let sin6 = try sockaddr_in6(
+      family: sa_family_t(AF_INET6),
+      presentationAddress: "[2001:db8:1:2:3:4:5:6]:9000"
+    )
+
+    let storage = try sin6.withSockAddr { sa, _ in try sockaddr_storage(sa) }
+    XCTAssertEqual(storage.family, sa_family_t(AF_INET6))
+    XCTAssertEqual(try storage.presentationAddressNoPort, "2001:db8:1:2:3:4:5:6")
+    XCTAssertEqual(try storage.port, 9000)
+    XCTAssertEqual(storage.size, socklen_t(MemoryLayout<sockaddr_in6>.size))
+  }
+
+  func testSockaddrStorageFromPointerWithLengthKeepsFullIPv6Address() throws {
+    let sin6 = try sockaddr_in6(
+      family: sa_family_t(AF_INET6),
+      presentationAddress: "[2001:db8::ffff:1]:443"
+    )
+
+    let storage = try sin6.withSockAddr { sa, size in try sockaddr_storage(sa, length: size) }
+    XCTAssertEqual(try storage.presentationAddress, "[2001:db8::ffff:1]:443")
+  }
+
+  func testSockaddrStorageFromPointerRejectsShortIPv6Length() throws {
+    let sin6 = try sockaddr_in6(
+      family: sa_family_t(AF_INET6),
+      presentationAddress: "[2001:db8::1]:443"
+    )
+
+    let shortLength = socklen_t(MemoryLayout<sockaddr>.size)
+    XCTAssertThrowsError(try sin6.withSockAddr { sa, _ in
+      try sockaddr_storage(sa, length: shortLength)
+    }) { error in
+      XCTAssertEqual(error as? Errno, Errno.outOfRange)
+    }
+    XCTAssertThrowsError(try sin6.withSockAddr { sa, _ in try sockaddr_storage(sa, length: 1) })
+  }
+
+  func testSockaddrStorageFromPointerRejectsUnknownFamily() throws {
+    var sa = sockaddr()
+    sa.sa_family = sa_family_t(AF_UNSPEC)
+    XCTAssertThrowsError(try withUnsafePointer(to: &sa) { try sockaddr_storage($0) }) { error in
+      XCTAssertEqual(error as? Errno, Errno.addressFamilyNotSupported)
+    }
+  }
+
+  func testSockaddrStorageFromPointerIPv4IsUnchanged() throws {
+    let sin = try sockaddr_in(family: sa_family_t(AF_INET), presentationAddress: "192.0.2.1:8080")
+
+    let storage = try sin.withSockAddr { sa, _ in try sockaddr_storage(sa) }
+    XCTAssertEqual(try storage.presentationAddress, "192.0.2.1:8080")
+    XCTAssertEqual(storage.size, socklen_t(MemoryLayout<sockaddr_in>.size))
+  }
+
+  func testSockAddrValueHoldingIPv6ThrowsRatherThanTruncating() throws {
+    let sin6 = try sockaddr_in6(
+      family: sa_family_t(AF_INET6),
+      presentationAddress: "[2001:db8:1:2:3:4:5:6]:9000"
+    )
+    let genericSockAddr: sockaddr = sin6.withSockAddr { sa, _ in sa.pointee }
+
+    XCTAssertThrowsError(try genericSockAddr.presentationAddressNoPort) { error in
+      XCTAssertEqual(error as? Errno, Errno.addressFamilyNotSupported)
+    }
+    XCTAssertThrowsError(try genericSockAddr.presentationAddress)
+    XCTAssertThrowsError(try genericSockAddr.port)
+  }
+
+  func testSockAddrValueAsStorageReadsOnlyTheValue() throws {
+    let sin6 = try sockaddr_in6(
+      family: sa_family_t(AF_INET6),
+      presentationAddress: "[2001:db8:ffff:ffff:ffff:ffff:ffff:ffff]:9000"
+    )
+    let genericSockAddr: sockaddr = sin6.withSockAddr { sa, _ in sa.pointee }
+
+    let storage = genericSockAddr.asStorage()
+    let valueBytes = withUnsafeBytes(of: genericSockAddr) { Array($0) }
+    let storageBytes = withUnsafeBytes(of: storage) { Array($0) }
+    XCTAssertEqual(Array(storageBytes[..<valueBytes.count]), valueBytes)
+    XCTAssertTrue(storageBytes[valueBytes.count...].allSatisfy { $0 == 0 })
+  }
+
+  func testSockAddrValueHoldingIPv4IsUnchanged() throws {
+    let sin = try sockaddr_in(family: sa_family_t(AF_INET), presentationAddress: "192.0.2.1:8080")
+    let genericSockAddr: sockaddr = sin.withSockAddr { sa, _ in sa.pointee }
+
+    XCTAssertEqual(genericSockAddr.size, socklen_t(MemoryLayout<sockaddr_in>.size))
+    XCTAssertEqual(try genericSockAddr.presentationAddress, "192.0.2.1:8080")
+    XCTAssertEqual(try genericSockAddr.presentationAddressNoPort, "192.0.2.1")
+    XCTAssertEqual(try genericSockAddr.port, 8080)
+    let storageBytes = withUnsafeBytes(of: genericSockAddr.asStorage()) { Array($0) }
+    let sinBytes = withUnsafeBytes(of: sin) { Array($0) }
+    XCTAssertEqual(Array(storageBytes[..<sinBytes.count]), sinBytes)
+  }
 }

@@ -118,10 +118,12 @@ public extension SocketAddress {
 }
 
 public extension SocketAddress {
+  /// Copies the address into a `sockaddr_storage`, reading no more than the `size` that
+  /// `withSockAddr` reports (which never exceeds the value itself).
   func asStorage() -> sockaddr_storage {
     var ss = sockaddr_storage()
-    withSockAddr { sa, _ in
-      _ = memcpy(&ss, sa, Int(size))
+    withSockAddr { sa, size in
+      _ = memcpy(&ss, sa, min(Int(size), MemoryLayout<sockaddr_storage>.size))
     }
     return ss
   }
@@ -136,12 +138,24 @@ extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
     throw Errno.invalidArgument
   }
 
+  /// The family's length, bounded by `MemoryLayout<sockaddr>.size`: a `sockaddr` value
+  /// cannot hold a longer address (AF_INET6, AF_UNIX, AF_PACKET). To read one of those
+  /// from a pointer, use `sockaddr_storage(_:length:)`.
   public var size: socklen_t {
-    (try? getSizesForFamily(sa_family))?.1 ?? 0
+    let familySize: socklen_t = (try? getSizesForFamily(sa_family))?.1 ?? 0
+    return min(familySize, socklen_t(MemoryLayout<Self>.size))
   }
 
+  /// Throws `Errno.addressFamilyNotSupported` if the family does not fit in a `sockaddr`
+  /// value, rather than returning a truncated address.
   private var _storage: sockaddr_storage {
-    asStorage()
+    get throws {
+      let familySize: Int = try getSizesForFamily(sa_family).1
+      guard familySize <= MemoryLayout<Self>.size else {
+        throw Errno.addressFamilyNotSupported
+      }
+      return asStorage()
+    }
   }
 
   public var presentationAddress: String {
@@ -862,6 +876,27 @@ extension sockaddr_storage: SocketAddress, @retroactive @unchecked Sendable {
 }
 
 public extension sockaddr_storage {
+  /// Copies the address at `pointer`: reads `sa_family`, then that family's full length, or
+  /// `length` bytes if given (which must lie within the family's bounds). The pointer must
+  /// address that many bytes, as one from `getifaddrs()`, `getaddrinfo()` or `accept()` does.
+  /// Throws `Errno.addressFamilyNotSupported` for an unknown family, `Errno.outOfRange` for a
+  /// bad `length`.
+  init(_ pointer: UnsafePointer<sockaddr>, length: socklen_t? = nil) throws {
+    let familyEnd = MemoryLayout<sockaddr>.offset(of: \.sa_family)! +
+      MemoryLayout<sa_family_t>.size
+    if let length, Int(length) < familyEnd {
+      throw Errno.outOfRange
+    }
+    let (minimumSize, maximumSize): (Int, Int) = try getSizesForFamily(pointer.pointee.sa_family)
+    let size = length.map { Int($0) } ?? maximumSize
+    guard size >= minimumSize, size <= maximumSize else {
+      throw Errno.outOfRange
+    }
+    var ss = Self()
+    _ = memcpy(&ss, pointer, size)
+    self = ss
+  }
+
   init(bytes: [UInt8]) throws {
     guard bytes.count >= MemoryLayout<sockaddr>.size else {
       throw Errno.outOfRange
