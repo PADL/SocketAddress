@@ -60,18 +60,26 @@ private func parseIPv6PresentationAddress(_ presentationAddress: String) throws
   return (presentationAddress, nil)
 }
 
+/// The (minimum, maximum) length of an address of `family`: the minimum covers the fields the
+/// family needs (an unnamed AF_UNIX peer is only `sun_family`), the maximum the whole structure.
 private func getSizesForFamily(_ family: sa_family_t) throws -> (Int, Int) {
   switch Int32(family) {
   case AF_INET:
-    (MemoryLayout<sockaddr_in>.size, MemoryLayout<sockaddr_in>.size)
+    (
+      MemoryLayout<sockaddr_in>.offset(of: \.sin_addr)! + MemoryLayout<in_addr>.size,
+      MemoryLayout<sockaddr_in>.size
+    )
   case AF_INET6:
-    (MemoryLayout<sockaddr_in6>.size, MemoryLayout<sockaddr_in6>.size)
+    (
+      MemoryLayout<sockaddr_in6>.offset(of: \.sin6_addr)! + MemoryLayout<in6_addr>.size,
+      MemoryLayout<sockaddr_in6>.size
+    )
   case AF_LOCAL:
-    // For domain sockets, minimum size is offset of sun_path + space for zero-length path
-    (MemoryLayout<sockaddr_un>.offset(of: \.sun_path)! + 1, MemoryLayout<sockaddr_un>.size)
+    (MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!, MemoryLayout<sockaddr_un>.size)
   #if os(Linux)
   case AF_PACKET:
-    (MemoryLayout<sockaddr_ll>.size, MemoryLayout<sockaddr_ll>.size)
+    // recvfrom() and getsockname() return offsetof(sll_addr) + sll_halen
+    (MemoryLayout<sockaddr_ll>.offset(of: \.sll_addr)!, MemoryLayout<sockaddr_ll>.size)
   case AF_NETLINK:
     (MemoryLayout<sockaddr_nl>.size, MemoryLayout<sockaddr_nl>.size)
   #endif
@@ -118,9 +126,10 @@ public extension SocketAddress {
 }
 
 public extension SocketAddress {
+  /// Copies the `size` bytes that `withSockAddr` reports into a `sockaddr_storage`.
   func asStorage() -> sockaddr_storage {
     var ss = sockaddr_storage()
-    withSockAddr { sa, _ in
+    withSockAddr { sa, size in
       _ = memcpy(&ss, sa, Int(size))
     }
     return ss
@@ -136,26 +145,77 @@ extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
     throw Errno.invalidArgument
   }
 
-  public var size: socklen_t {
-    (try? getSizesForFamily(sa_family))?.1 ?? 0
+  /// The length of the address this value holds in full, or nil if its family is unknown or
+  /// its address may extend past the value (AF_INET6, AF_PACKET, a long AF_UNIX path).
+  private var _lengthInValue: Int? {
+    guard let sizes: (Int, Int) = try? getSizesForFamily(sa_family) else { return nil }
+    let valueSize = MemoryLayout<Self>.size
+    #if canImport(Darwin) || os(FreeBSD)
+    if sa_len != 0 {
+      let length = Int(sa_len)
+      return length >= sizes.0 && length <= min(sizes.1, valueSize) ? length : nil
+    }
+    #endif
+    if Int32(sa_family) == AF_LOCAL {
+      return _localLengthInValue
+    }
+    return sizes.1 <= valueSize ? sizes.1 : nil
+  }
+
+  /// An AF_UNIX path fits if its NUL lies within the value; an unnamed address is the family
+  /// alone; an abstract name fits if the value ends in NUL padding.
+  private var _localLengthInValue: Int? {
+    let pathOffset = MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!
+    return withUnsafeBytes(of: self) { bytes in
+      let path = bytes[pathOffset...]
+      if let first = path.first, first != 0 {
+        return path.firstIndex(of: 0).map { $0 + 1 }
+      }
+      if path.allSatisfy({ $0 == 0 }) {
+        return pathOffset
+      }
+      return path.last == 0 ? bytes.count : nil
+    }
   }
 
   private var _storage: sockaddr_storage {
-    asStorage()
+    get throws {
+      guard let length = _lengthInValue else { throw Errno.addressFamilyNotSupported }
+      return try withUnsafePointer(to: self) {
+        try sockaddr_storage($0, length: socklen_t(length))
+      }
+    }
   }
 
+  /// The length of the address held in full by this value, or 0 if the address does not fit
+  /// in a `sockaddr` value, so no truncated address reaches the kernel or `asStorage()`.
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
+  public var size: socklen_t {
+    socklen_t(_lengthInValue ?? 0)
+  }
+
+  /// Throws `Errno.addressFamilyNotSupported` if the address does not fit in a `sockaddr`
+  /// value, rather than returning a truncated address.
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
+  public func asStorage() throws -> sockaddr_storage {
+    try _storage
+  }
+
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public var presentationAddress: String {
     get throws {
       try _storage.presentationAddress
     }
   }
 
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public var presentationAddressNoPort: String {
     get throws {
       try _storage.presentationAddressNoPort
     }
   }
 
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public var port: UInt16 {
     get throws {
       try _storage.port
@@ -163,38 +223,43 @@ extension sockaddr: SocketAddress, @retroactive @unchecked Sendable {
   }
 
   #if compiler(>=6.0)
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public func withSockAddr<R, E: Error>(
     _ body: (UnsafePointer<sockaddr>, socklen_t) throws(E) -> R
   ) throws(E) -> R {
-    let size = size
+    let size = socklen_t(_lengthInValue ?? 0)
     return try withUnsafeBytes(of: self) { p throws(E) -> R in
       try body(p.baseAddress!.assumingMemoryBound(to: sockaddr.self), size)
     }
   }
   #else
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public func withSockAddr<R>(_ body: (UnsafePointer<sockaddr>, socklen_t) throws -> R) rethrows
     -> R
   {
-    try withUnsafeBytes(of: self) { p in
+    let size = socklen_t(_lengthInValue ?? 0)
+    return try withUnsafeBytes(of: self) { p in
       try body(p.baseAddress!.assumingMemoryBound(to: sockaddr.self), size)
     }
   }
   #endif
 
   #if compiler(>=6.0)
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public mutating func withMutableSockAddr<T, E: Error>(
     _ body: (_ sa: UnsafeMutablePointer<sockaddr>, _ size: socklen_t) throws(E) -> T
   ) throws(E) -> T {
-    let len = size
+    let len = socklen_t(_lengthInValue ?? 0)
     return try withUnsafeMutableBytes(of: &self) { p throws(E) -> T in
       try body(p.baseAddress!.assumingMemoryBound(to: sockaddr.self), len)
     }
   }
   #else
+  @available(*, deprecated, message: "use sockaddr_storage(_:length:)")
   public mutating func withMutableSockAddr<T>(
     _ body: (_ sa: UnsafeMutablePointer<sockaddr>, _ size: socklen_t) throws -> T
   ) rethrows -> T {
-    let len = size
+    let len = socklen_t(_lengthInValue ?? 0)
     return try withUnsafeMutableBytes(of: &self) { p in
       try body(p.baseAddress!.assumingMemoryBound(to: sockaddr.self), len)
     }
@@ -862,20 +927,56 @@ extension sockaddr_storage: SocketAddress, @retroactive @unchecked Sendable {
 }
 
 public extension sockaddr_storage {
-  init(bytes: [UInt8]) throws {
-    guard bytes.count >= MemoryLayout<sockaddr>.size else {
+  /// Copies the address at `pointer`: reads `sa_family`, then `length` bytes, which must lie
+  /// within the family's bounds. Without `length`, it copies `sa_len` bytes on BSD and the
+  /// family's full structure elsewhere, so the pointer must address that many bytes. Throws
+  /// `Errno.addressFamilyNotSupported` for an unknown family, `Errno.outOfRange` for a bad length.
+  init(_ pointer: UnsafePointer<sockaddr>, length: socklen_t? = nil) throws {
+    let raw = UnsafeRawPointer(pointer)
+    let familyOffset = MemoryLayout<sockaddr>.offset(of: \.sa_family)!
+    let familyEnd = familyOffset + MemoryLayout<sa_family_t>.size
+    if let length, Int(length) < familyEnd {
       throw Errno.outOfRange
     }
-
-    let family = bytes.withUnsafeBytes { $0.loadUnaligned(as: sockaddr.self).sa_family }
-    var ss = Self()
+    let family = raw.loadUnaligned(fromByteOffset: familyOffset, as: sa_family_t.self)
     let (minimumSize, maximumSize): (Int, Int) = try getSizesForFamily(family)
-
-    guard bytes.count >= minimumSize, bytes.count <= maximumSize else {
-      throw Errno.outOfRange
+    let size: Int
+    if let length {
+      size = Int(length)
+      guard size >= minimumSize, size <= maximumSize else { throw Errno.outOfRange }
+    } else {
+      size = Self.implicitLength(raw, minimumSize: familyEnd, maximumSize: maximumSize)
     }
-    memcpy(&ss, bytes, bytes.count)
+    var ss = Self()
+    withUnsafeMutableBytes(of: &ss) {
+      $0.copyMemory(from: UnsafeRawBufferPointer(start: raw, count: size))
+    }
     self = ss
+  }
+
+  /// Copies an address from its encoding, with the same length rules as `init(_:length:)`.
+  init(bytes: [UInt8]) throws {
+    self = try bytes.withUnsafeBytes { buffer in
+      guard let base = buffer.baseAddress else { throw Errno.outOfRange }
+      let length = socklen_t(clamping: buffer.count)
+      return try Self(base.assumingMemoryBound(to: sockaddr.self), length: length)
+    }
+  }
+
+  private static func implicitLength(
+    _ raw: UnsafeRawPointer,
+    minimumSize: Int,
+    maximumSize: Int
+  ) -> Int {
+    #if canImport(Darwin) || os(FreeBSD)
+    // getifaddrs() allocates a netmask or broadcast address only to its sa_len, which BSD trims
+    let lengthOffset = MemoryLayout<sockaddr>.offset(of: \.sa_len)!
+    let length = Int(raw.load(fromByteOffset: lengthOffset, as: UInt8.self))
+    if length != 0 {
+      return max(minimumSize, min(length, maximumSize))
+    }
+    #endif
+    return maximumSize
   }
 }
 
